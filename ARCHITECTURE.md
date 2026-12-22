@@ -49,6 +49,13 @@ A city-scale location workload is high-write, so coordinates are stored separate
 ## Security and payments
 JWT signed with per-deployment secret, exp validated, actor role rechecked in DB with a bounded 30-second positive cache to reduce repeat query cost, resource ownership enforced. Eval hook explicitly env gated. Raw webhook bytes verified with constant-time HMAC comparison, 5-minute timestamp window, unique provider ID and locked order. No duplicate payment state change, no acceptance before paid. First valid event wins; amount mismatch rejects. Price/catalog and real refund reconciliation are out of scope.
 
+## Route-aware dispatch and surge (bonus)
+The existing locked reservation transaction stays unchanged; optional ranking only subtracts a bounded score bonus for a rider holding exactly one compatible READY order (accepted or unexpired pending offer) and at least two total slots. Pickup separation <=0.6 km and dropoff separation <=1.4 km use Haversine distance. Without a compatible candidate, the original distance ranking applies. Concurrent changes can invalidate compatibility hints, but cannot invalidate the authoritative capacity check, order lock, radius filter, or offer timeout.
+
+The authenticated rider route endpoint reads only that rider's assigned READY/PICKED_UP orders. For up to two orders it enumerates feasible pickup/dropoff sequences and picks the shortest straight-line route; above two orders a nearest feasible stop heuristic is used. It advises the route and does not enforce a shared route ID or simulate road traffic. Each order must still independently be accepted and transition legally.
+
+Every four seconds an aggregate snapshot counts ready/unassigned dispatch jobs and unreserved slots of online riders per 0.025-degree cell. Tier NORMAL/BUSY/SURGE controls a bounded due-time priority boost (0/1.5/3 seconds) within a limited oldest-first window, and compatible batching bonus (0.35/0.55/0.75 km). A stale snapshot falls back to normal; price, payment amount, capacity and search radius never change. Grid boundaries and straight-line distances are approximations; a production route solver, hysteresis/calibration, and road/travel-time information would improve the policy.
+
 ## API rate limiting (bonus)
 Protected calls are budgeted by validated actor ID; rider location writes have a separate token bucket. Evaluation actor creation, admin bootstrap and webhook handlers use separate shared instance budgets. Token refill uses a monotonic clock and atomic map updates per key. The limiter is bounded in memory and returns 429 with Retry-After when exhausted. It is local to an app instance, not a distributed gateway; see RATE_LIMITING.md for limits and production tradeoffs. Dispatch processing does not pass through HTTP rate limiting.
 
@@ -59,7 +66,7 @@ SSE sessions send immediate and changed snapshots; polling is once/sec per disti
 - The optional static browser demo is served by Spring Boot; it is a test harness rather than a production customer application. Swagger remains available. The demo calls the same API and reads authenticated SSE, while generating synthetic location pings. The eval-only mock-payment endpoint signs an event server-side and delegates to the existing verifier; real webhook contract and secrets remain unchanged. External map assets have an approximate coordinate fallback. Tokens are kept only in browser memory.
 - Single app instance recommended; SSE snapshots work across instances against DB but scheduler/queue throughput and failover need more load testing.
 - PostgreSQL schema SQL is initial schema, not versioned migrations.
-- No full production signup/password recovery, catalog pricing/refunds, routing engine, route-optimized batches, surge, distributed abuse protection, metrics dashboards or reassignment of already assigned offline deliveries.
+- No full production signup/password recovery, catalog pricing/refunds, routing engine, road-network routing, calibrated production surge policy, distributed abuse protection, metrics dashboards or reassignment of already assigned offline deliveries.
 - H2 integration tests are useful but not equivalent to PostgreSQL transaction isolation; run real deployment simulator and inspect logs before claiming scale.
 - No invented test results or uptime claims. See BUILD_STATUS.md if present.
 

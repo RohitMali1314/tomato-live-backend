@@ -39,6 +39,8 @@ All errors use `{"error":{"code":"CONFLICT","message":"..."}}`. IDs are UUID str
 | POST | /api/orders/{id}/status | Restaurant ACCEPTED/READY; assigned rider PICKED_UP/DELIVERED; customer/restaurant cancellation before pickup; admin legal transitions |
 | POST | /api/riders/{id}/location | Own rider JWT; {"lat":19.076,"lng":72.8777} |
 | GET | /api/riders/{id}/offers | Own rider JWT; returns {"offers":[{"offer_id":"...","order_id":"..."}]} |
+| GET | /api/riders/{id}/route | Own rider/admin JWT; planned stops for assigned active orders |
+| GET | /api/dispatch/surge?lat=...&lng=... | Restaurant, rider or admin JWT; sampled zone pressure |
 | POST | /api/riders/{id}/offers/{offerId}/accept | Own rider JWT; no body |
 | GET | /api/orders/{id} | Owner, restaurant, assigned rider, admin |
 | GET | /api/orders/{id}/track | Same ownership; SSE event tracking |
@@ -106,7 +108,10 @@ Run `python scripts/security_test.py --base YOUR_DEPLOYED_URL` with the configur
 | G1 | Integration race tests supplied |
 | G2 | Python 200-order/100-rider simulator supplied |
 | Optional UI | Same-origin test order dashboard, rider offers, tracking map and support |
-| Bonus | Configurable instance-local token-bucket rate limiting implemented; route-aware batching and surge-aware assignment not implemented |
+| Bonus | Configurable token-bucket rate limiting, compatible two-order route preference and route planning, bounded surge-aware dispatch priority/assignment. |
+
+## Bonus: Dispatch planning
+Compatible two-order batching, authenticated rider route planning, and demand/supply-based surge priority are enabled by default. Test with `python scripts/dispatch_bonus_test.py --base YOUR_DEPLOYED_URL` (set WEBHOOK_SECRET). See BONUS_FEATURES.md for algorithm, limits and verification.
 
 ## Bonus: Rate limiting
 Default enabled, independent actor/location budgets and shared budgets on public eval/admin/webhook routes. See RATE_LIMITING.md for HTTP 429 behavior, settings and the live smoke test.
@@ -123,5 +128,6 @@ The performance update uses a bounded six-worker dispatch pool by default (DISPA
 - AI-assisted SSE disconnect cleanup and regression test on 22 Dec 2026 (see SSE_FIX.md).
 - AI-assisted live security smoke-test script and documentation of owner-run clean benchmark on 22 Dec 2026 (see SECURITY_BENCHMARK.md).
 - AI-assisted token-bucket rate limiter, bounded storage, tests and live smoke-test script on 22 Dec 2026 (see RATE_LIMITING.md).
+- AI-assisted compatible-route dispatch ranking, route planner, zone-based surge signal and bonus smoke tests on 22 Dec 2026 (see BONUS_FEATURES.md).
 - Repository owner must review, run, validate and modify the code, and add their actual work and test/deployment results here. Do not claim independent authorship of AI-generated portions; follow the competition rules for AI use and the walkthrough declaration.
 - Review walkthrough topics in ARCHITECTURE.md before submission.

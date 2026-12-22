@@ -22,6 +22,8 @@ class DispatchService {
     final ExecutorService workers;
     final int parallelism;
     final boolean postgres;
+    final boolean batching;
+    final SurgeService surge;
     record OfferSnapshot(List<Map<String,Object>> rows,long validUntil){}
     final ConcurrentHashMap<String,OfferSnapshot> offerCache=new ConcurrentHashMap<>();
 
@@ -54,6 +56,22 @@ class DispatchService {
         )
         SELECT rider_id FROM inserted
         """;
+    // Optional bonus modifies only candidate ranking, not row locks, radius or reservation.
+    // Two indexed lookups cover an existing assigned READY order or a live pending offer.
+    static final String PG_BATCH_SQL=PG_ASSIGN_SQL.replace("WHERE l.seen_at>?", """
+        CROSS JOIN (SELECT CAST(? AS DOUBLE PRECISION) AS pickup_lat,
+            CAST(? AS DOUBLE PRECISION) AS pickup_lng,CAST(? AS DOUBLE PRECISION) AS drop_lat,
+            CAST(? AS DOUBLE PRECISION) AS drop_lng,CAST(? AS BIGINT) AS now_ms,
+            CAST(? AS DOUBLE PRECISION) AS bonus) route_target
+        WHERE l.seen_at>?
+        """).replace("ORDER BY dist.km,a.id", """
+        ORDER BY dist.km-CASE WHEN a.load_count=1 AND a.capacity>=2 AND (
+            EXISTS (SELECT 1 FROM orders b WHERE b.rider_id=a.id AND b.status='READY' AND %s)
+            OR EXISTS (SELECT 1 FROM offers bo JOIN orders b ON b.id=bo.order_id
+                WHERE bo.rider_id=a.id AND bo.status='PENDING' AND bo.expires_at>route_target.now_ms
+                  AND b.status='READY' AND b.rider_id IS NULL AND %s)
+        ) THEN route_target.bonus ELSE 0 END,dist.km,a.id
+        """.formatted(RoutePlanner.compatibleSql("b","route_target"),RoutePlanner.compatibleSql("b","route_target")));
     void invalidateOffers(String rider){
         // Publish only after commit. A concurrent GET that read the old snapshot
         // can be stale for at most the short TTL; accepting always reads the DB.
@@ -65,10 +83,11 @@ class DispatchService {
         }else invalidate.run();
     }
     DispatchService(JdbcTemplate db,PlatformTransactionManager manager,
-                    @Value("${tomato.radius-km}") double radius,@Value("${tomato.offer-seconds}") int timeout,@Value("${tomato.dispatch-parallelism:6}") int parallelism,@Value("${spring.datasource.url}") String jdbcUrl){
+                    @Value("${tomato.radius-km}") double radius,@Value("${tomato.offer-seconds}") int timeout,@Value("${tomato.dispatch-parallelism:6}") int parallelism,@Value("${spring.datasource.url}") String jdbcUrl,
+                    @Value("${tomato.batching-enabled:true}") boolean batching,SurgeService surge){
         this.db=db;this.tx=new TransactionTemplate(manager);this.radius=radius;this.timeout=timeout;
         if(radius<=0||radius>100||timeout<1||parallelism<1||parallelism>12)throw new IllegalArgumentException("Invalid dispatch settings");
-        this.parallelism=parallelism;this.postgres=jdbcUrl.startsWith("jdbc:postgresql:");
+        this.parallelism=parallelism;this.postgres=jdbcUrl.startsWith("jdbc:postgresql:");this.batching=batching;this.surge=surge;
         this.workers=Executors.newFixedThreadPool(parallelism);
     }
     @PreDestroy void shutdown(){workers.shutdownNow();
@@ -91,13 +110,22 @@ class DispatchService {
     void work(){
         try{
             long now=Values.now();
-            var ids=db.queryForList("""
-                SELECT j.order_id FROM dispatch_jobs j WHERE j.due_at<=?
+            var candidates=db.queryForList("""
+                SELECT j.order_id,j.due_at,o.pickup_lat,o.pickup_lng FROM dispatch_jobs j
+                JOIN orders o ON o.id=j.order_id WHERE j.due_at<=?
                   AND (EXISTS (SELECT 1 FROM offers o WHERE o.order_id=j.order_id AND o.status='PENDING')
                     OR EXISTS (SELECT 1 FROM rider_locations l JOIN actors a ON a.id=l.rider_id
                         WHERE l.seen_at>? AND a.load_count<a.capacity))
                 ORDER BY j.due_at LIMIT ?
-                """,String.class,now,now-60000,parallelism*4);
+                """,now,now-60000,parallelism*(surge.enabled?8:4));
+            // Bounded boost on an oldest-first candidate window. Even a surge job cannot
+            // jump more than 3 seconds of due-time priority; no permanent starvation.
+            if(surge.enabled){
+                Map<String,Long> rank=new HashMap<>();
+                for(var c:candidates)rank.put(s(c,"order_id"),l(c,"due_at")-surge.pressure(d(c,"pickup_lat"),d(c,"pickup_lng")).boostMs());
+                candidates.sort(Comparator.comparingLong(c->rank.get(s(c,"order_id"))));
+            }
+            var ids=candidates.stream().limit(parallelism*4L).map(c->s(c,"order_id")).toList();
             // Each job locks its order and conditionally reserves capacity in its own transaction.
             // Bounded parallelism overlaps cloud DB round trips without flooding the pool.
             List<Callable<Void>> jobs=new ArrayList<>();
@@ -134,22 +162,40 @@ class DispatchService {
         double lngSpan=Math.min(180,radius/(110.5*Math.max(0.001,Math.abs(Math.cos(Math.toRadians(pickup.lat()))))));
         if(postgres){
             long offered=Values.now(),expiry=offered+timeout*1000L;
-            var selected=db.queryForList(PG_ASSIGN_SQL,String.class,
-                pickup.lat(),pickup.lat(),pickup.lng(),offered-60000,
-                pickup.lat()-latSpan,pickup.lat()+latSpan,pickup.lng(),lngSpan,pickup.lng(),360-lngSpan,
-                radius,id,offered-120000,Values.id(),id,expiry,offered,expiry,offered+1500,id);
+            List<Object> args=new ArrayList<>(List.of(pickup.lat(),pickup.lat(),pickup.lng()));
+            if(batching)args.addAll(List.of(pickup.lat(),pickup.lng(),d(order,"drop_lat"),d(order,"drop_lng"),
+                offered,surge.pressure(pickup.lat(),pickup.lng()).batchBonus()));
+            args.addAll(List.of(offered-60000,pickup.lat()-latSpan,pickup.lat()+latSpan,pickup.lng(),lngSpan,
+                pickup.lng(),360-lngSpan,radius,id,offered-120000,Values.id(),id,expiry,offered,expiry,offered+1500,id));
+            var selected=db.queryForList(batching?PG_BATCH_SQL:PG_ASSIGN_SQL,String.class,args.toArray());
             if(!selected.isEmpty())invalidateOffers(selected.getFirst());
             return;
         }
         // H2 compatibility path: indexed bounding box then exact Haversine sorting.
         var candidates=db.queryForList("""
-            SELECT a.id,l.lat,l.lng FROM rider_locations l JOIN actors a ON a.id=l.rider_id
+            SELECT a.id,a.load_count,a.capacity,l.lat,l.lng FROM rider_locations l JOIN actors a ON a.id=l.rider_id
             WHERE l.seen_at>? AND a.load_count<a.capacity
               AND l.lat BETWEEN ? AND ? AND (ABS(l.lng-?)<=? OR ABS(l.lng-?)>=?)
               AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.order_id=? AND o.rider_id=a.id AND o.status='EXPIRED' AND o.created_at>?)
             """,now-60000,pickup.lat()-latSpan,pickup.lat()+latSpan,pickup.lng(),lngSpan,pickup.lng(),360-lngSpan,id,now-120000);
         candidates.removeIf(c->Values.distance(pickup,new Values.Point(d(c,"lat"),d(c,"lng")))>radius);
-        candidates.sort(Comparator.comparingDouble(c->Values.distance(pickup,new Values.Point(d(c,"lat"),d(c,"lng")))));
+        Set<String> compatible=new HashSet<>();
+        if(batching && candidates.stream().anyMatch(c->l(c,"load_count")==1&&l(c,"capacity")>=2)){
+            var occupied=db.queryForList("""
+                SELECT b.rider_id,b.pickup_lat,b.pickup_lng,b.drop_lat,b.drop_lng FROM orders b
+                    JOIN actors a ON a.id=b.rider_id WHERE b.status='READY' AND a.load_count=1 AND a.capacity>=2
+                UNION ALL
+                SELECT bo.rider_id,b.pickup_lat,b.pickup_lng,b.drop_lat,b.drop_lng FROM offers bo
+                    JOIN orders b ON b.id=bo.order_id JOIN actors a ON a.id=bo.rider_id
+                    WHERE bo.status='PENDING' AND bo.expires_at>? AND b.status='READY' AND b.rider_id IS NULL
+                        AND a.load_count=1 AND a.capacity>=2
+                """,now);
+            for(var b:occupied)if(RoutePlanner.compatible(order,b))compatible.add(s(b,"rider_id"));
+        }
+        double bonus=surge.pressure(pickup.lat(),pickup.lng()).batchBonus();
+        candidates.sort(Comparator.<Map<String,Object>>comparingDouble(c->Values.distance(pickup,new Values.Point(d(c,"lat"),d(c,"lng")))
+            -(batching&&l(c,"load_count")==1&&compatible.contains(s(c,"id"))?bonus:0))
+            .thenComparingDouble(c->Values.distance(pickup,new Values.Point(d(c,"lat"),d(c,"lng")))).thenComparing(c->s(c,"id")));
         for(var r:candidates){
             String rider=s(r,"id");
             // Conditional UPDATE obtains rider row lock and rechecks capacity after waiting.

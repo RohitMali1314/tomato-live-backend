@@ -22,6 +22,7 @@ class TomatoIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
     @Autowired DispatchService dispatch;
+    @Autowired SurgeService surge;
     JsonNode seed(int riders,int customers,int capacity) throws Exception {
         return parse(mvc.perform(post("/api/eval/actors").contentType("application/json").content(json.writeValueAsString(Map.of("riders",riders,"restaurants",1,"customers",customers,"rider_capacity",capacity,"near",Map.of("lat",19.076,"lng",72.8777))))).andExpect(status().isOk()).andReturn());
     }
@@ -85,6 +86,29 @@ class TomatoIntegrationTest {
         mvc.perform(post(path).header("Authorization",tok(rider)).contentType("application/json").content(body))
             .andExpect(status().isTooManyRequests()).andExpect(header().exists("Retry-After")).andExpect(jsonPath("$.error.code").value("RATE_LIMITED"));
         mvc.perform(post("/api/riders/"+id(other)+"/location").header("Authorization",tok(other)).contentType("application/json").content(body)).andExpect(status().isOk());
+    }
+    @Test void compatibleRoutePreferenceAndSurgeSnapshot()throws Exception{
+        var a=seed(2,1,2);var rider=a.get("riders").get(0);var other=a.get("riders").get(1);
+        String first=ready(a);var offer=waitOffer(rider,first);
+        mvc.perform(post("/api/riders/"+id(rider)+"/offers/"+offer.get("offer_id").asText()+"/accept").header("Authorization",tok(rider))).andExpect(status().isOk());
+        // An idle rider is slightly closer. The bounded compatibility bonus favors the existing READY order's rider.
+        db.update("UPDATE rider_locations SET lat=?,lng=? WHERE rider_id=?",19.077,72.8777,id(rider));
+        String second=ready(a);var match=waitOffer(rider,second);
+        mvc.perform(post("/api/riders/"+id(rider)+"/offers/"+match.get("offer_id").asText()+"/accept").header("Authorization",tok(rider))).andExpect(status().isOk());
+        mvc.perform(get("/api/riders/"+id(rider)+"/route").header("Authorization",tok(other))).andExpect(status().isForbidden());
+        var route=parse(mvc.perform(get("/api/riders/"+id(rider)+"/route").header("Authorization",tok(rider)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.batched").value(true)).andExpect(jsonPath("$.active_orders").value(2))
+            .andExpect(jsonPath("$.stops.length()").value(4)).andReturn());
+        assertThat(route.get("stops").get(0).get("type").asText()).isEqualTo("PICKUP");
+        assertThat(route.get("stops").get(1).get("type").asText()).isEqualTo("PICKUP");
+        var extra=new ArrayList<String>();for(int i=0;i<6;i++)extra.add(ready(a));
+        surge.refresh();
+        mvc.perform(get("/api/dispatch/surge").param("lat","19.076").param("lng","72.8777").header("Authorization",tok(a.get("restaurants").get(0))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.tier").value("SURGE")).andExpect(jsonPath("$.priority_boost_ms").value(3000));
+        for(String order:extra)transition(a.get("customers").get(0),order,"CANCELLED",200);
+        transition(rider,first,"PICKED_UP",200);transition(rider,second,"PICKED_UP",200);
+        transition(rider,first,"DELIVERED",200);transition(rider,second,"DELIVERED",200);
+        assertThat(db.queryForObject("SELECT load_count FROM actors WHERE id=?",Integer.class,id(rider))).isZero();
     }
     @Test void healthAndTracking()throws Exception{
         mvc.perform(get("/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));

@@ -33,6 +33,8 @@ tomato:
   radius-km: ${DISPATCH_RADIUS_KM:8}
   dispatch-parallelism: ${DISPATCH_PARALLELISM:6}
   offer-seconds: ${OFFER_SECONDS:30}
+  batching-enabled: ${BATCHING_ENABLED:true}
+  surge-enabled: ${SURGE_ENABLED:true}
   rate-limit-enabled: ${RATE_LIMIT_ENABLED:true}
   rate-general-per-minute: ${RATE_GENERAL_PER_MINUTE:600}
   rate-general-burst: ${RATE_GENERAL_BURST:300}
