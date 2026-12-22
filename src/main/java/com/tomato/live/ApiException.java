@@ -31,6 +31,10 @@ class Errors {
     ResponseEntity<?> missing(Exception e){return ResponseEntity.status(404).contentType(MediaType.APPLICATION_JSON).body(body("NOT_FOUND","Endpoint not found"));}
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     ResponseEntity<?> method(Exception e){return ResponseEntity.status(405).contentType(MediaType.APPLICATION_JSON).body(body("METHOD_NOT_ALLOWED","Unsupported HTTP method"));}
+    @ExceptionHandler(org.springframework.web.HttpMediaTypeNotAcceptableException.class)
+    ResponseEntity<?> unacceptable(org.springframework.web.HttpMediaTypeNotAcceptableException e){
+        return ResponseEntity.status(406).contentType(MediaType.APPLICATION_JSON).body(body("NOT_ACCEPTABLE","Requested response media type is not supported"));
+    }
     @ExceptionHandler(org.springframework.web.context.request.async.AsyncRequestNotUsableException.class)
     void disconnected(org.springframework.web.context.request.async.AsyncRequestNotUsableException e,
                       jakarta.servlet.http.HttpServletResponse response){

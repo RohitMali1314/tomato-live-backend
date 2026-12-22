@@ -90,6 +90,9 @@ python3 scripts/simulate.py --orders 300 --riders 100 --duration 120
 ```
 Tests cover payment/forgery/replay, legal transitions, JWT ownership, concurrent idempotency and accept, reserved capacity, timeout retry and offline filtering. Tests use H2 PostgreSQL compatibility mode; verify the simulator on actual PostgreSQL before submission. Simulator only use on dedicated evaluation instances; it creates persistent test data. Script exits nonzero on observed invariant violations or incomplete deliveries.
 
+## Live security smoke test
+Run `python scripts/security_test.py --base YOUR_DEPLOYED_URL` with the configured WEBHOOK_SECRET in the environment and evaluation mode enabled. See SECURITY_BENCHMARK.md for measured clean-run performance, invariant checks, and security-test scope.
+
 ## Feature status
 | Requirement | Implementation |
 |---|---|
@@ -115,5 +118,6 @@ The performance update uses a bounded six-worker dispatch pool by default (DISPA
 - Further AI-assisted performance update: PostgreSQL CTE, offer-cache, restaurant origin cache, and cache regression test.
 - AI-assisted original optional browser demo, eval-only payment provider, and frontend integration test; reviewed and tested locally against the Java backend.
 - AI-assisted SSE disconnect cleanup and regression test on 22 Dec 2026 (see SSE_FIX.md).
+- AI-assisted live security smoke-test script and documentation of owner-run clean benchmark on 22 Dec 2026 (see SECURITY_BENCHMARK.md).
 - Repository owner must review, run, validate and modify the code, and add their actual work and test/deployment results here. Do not claim independent authorship of AI-generated portions; follow the competition rules for AI use and the walkthrough declaration.
 - Review walkthrough topics in ARCHITECTURE.md before submission.
