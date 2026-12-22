@@ -26,6 +26,8 @@ class ActorService {
         var near=Values.point(Values.map(input.get("near")));
         int cap=Values.integer(input.getOrDefault("rider_capacity",2),1,10,"rider_capacity");
         Map<String,Object> result=new LinkedHashMap<>();
+        List<Object[]> actorRows=new ArrayList<>(), locationRows=new ArrayList<>();
+        long now=Values.now();
         for(String kind:List.of("riders","restaurants","customers")){
             int n=Values.integer(input.getOrDefault(kind,0),0,1000,kind);
             String role=kind.substring(0,kind.length()-1).toUpperCase(Locale.ROOT);
@@ -33,10 +35,20 @@ class ActorService {
             for(int i=0;i<n;i++){
                 double offset=role.equals("RIDER")?i*0.00001:role.equals("CUSTOMER")?0.003:0;
                 double lat=Math.max(-90,Math.min(90,near.lat()+offset));
-                list.add(create(role,new Values.Point(lat,near.lng()),role.equals("RIDER")?cap:0));
+                String id=Values.id();int capacity=role.equals("RIDER")?cap:0;
+                actorRows.add(new Object[]{id,role,lat,near.lng(),capacity});
+                Map<String,Object> actor=new LinkedHashMap<>();
+                actor.put("id",id);actor.put("token",auth.issue(id,role));
+                if(role.equals("RIDER")){
+                    locationRows.add(new Object[]{id,lat,near.lng(),now});actor.put("capacity",capacity);
+                }
+                list.add(actor);
             }
             result.put(kind,list);
-        }return result;
+        }
+        if(!actorRows.isEmpty())db.batchUpdate("INSERT INTO actors(id,role,lat,lng,capacity) VALUES (?,?,?,?,?)",actorRows);
+        if(!locationRows.isEmpty())db.batchUpdate("INSERT INTO rider_locations(rider_id,lat,lng,seen_at) VALUES (?,?,?,?)",locationRows);
+        return result;
     }
     @Transactional
     public Map<String,Object> admin(String key){

@@ -99,7 +99,12 @@ Tests cover payment/forgery/replay, legal transitions, JWT ownership, concurrent
 | G2 | Python 200-order/100-rider simulator supplied |
 | Bonus | Capacity supports concurrent orders; route-aware batching, surge pricing and rate limiting are not implemented |
 
+## Cloud performance tuning
+
+The performance update uses a bounded six-worker dispatch pool by default (DISPATCH_PARALLELISM=6), a configurable JDBC pool (DB_POOL_SIZE=24), batch actor provisioning, a bounded 30-second actor validation cache, and fewer response queries. The simulator reuses HTTPS connections and uses a 90-second network timeout. JWT signatures and expiry are still checked on every request. The positive actor cache may retain a revoked actor for up to 30 seconds; restart or explicitly invalidate the cache if operational deletion is introduced. Before benchmarking, use a clean, dedicated test database; previous READY orders compete for newly provisioned riders. Never delete actual data to improve a test score. See PERFORMANCE_PATCH.md for results and remaining verification.
+
 ## AI usage log
 - ChatGPT assisted generating the initial Java backend, database schema, deployment setup, simulator, documentation and tests on 22 Dec 2026.
+- Additional AI-assisted performance update on 22 Dec 2026: bounded concurrent dispatch, batched seed, short auth cache and HTTPS simulator reuse.
 - Repository owner must review, run, validate and modify the code, and add their actual work and test/deployment results here. Do not claim independent authorship of AI-generated portions; follow the competition rules for AI use and the walkthrough declaration.
 - Review walkthrough topics in ARCHITECTURE.md before submission.

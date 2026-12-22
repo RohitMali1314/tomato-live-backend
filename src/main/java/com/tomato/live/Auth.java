@@ -15,6 +15,19 @@ class Auth {
     private final String secret;
     private final ObjectMapper json;
     private final JdbcTemplate db;
+    // Roles never change through the API. A short bounded positive cache saves a DB
+    // round trip per location ping / offer poll and limits stale privilege lifetime.
+    private final java.util.concurrent.ConcurrentHashMap<Actor,Long> verified=new java.util.concurrent.ConcurrentHashMap<>();
+    private boolean active(Actor actor){
+        long now=Values.now();
+        Long until=verified.get(actor);
+        if(until!=null&&until>now)return true;
+        Integer count=db.queryForObject("SELECT COUNT(*) FROM actors WHERE id=? AND role=?",Integer.class,actor.id(),actor.role());
+        if(count==null||count!=1){verified.remove(actor);return false;}
+        if(verified.size()>=4096){verified.entrySet().removeIf(e->e.getValue()<=now);}
+        if(verified.size()<4096)verified.put(actor,now+30000);
+        return true;
+    }
     Auth(@Value("${tomato.jwt-secret}") String key,ObjectMapper json,JdbcTemplate db){
         if(!key.isBlank()&&key.length()<32)throw new IllegalStateException("JWT_SECRET must be at least 32 characters");
         this.secret=key.isBlank()?UUID.randomUUID()+UUID.randomUUID().toString():key;
@@ -40,9 +53,8 @@ class Auth {
             var node=json.readTree(Base64.getUrlDecoder().decode(p[1]));
             if(node.path("exp").asLong()<=System.currentTimeMillis()/1000)throw unauthorized();
             String id=node.path("sub").asText(),role=node.path("role").asText();
-            Integer count=db.queryForObject("SELECT COUNT(*) FROM actors WHERE id=? AND role=?",Integer.class,id,role);
-            if(count==null||count!=1)throw unauthorized();
             a=new Actor(id,role);
+            if(!active(a))throw unauthorized();
         }catch(Exception e){throw unauthorized();}
         if(allowed.length>0&&!Arrays.asList(allowed).contains(a.role()))throw ApiException.forbidden();
         return a;

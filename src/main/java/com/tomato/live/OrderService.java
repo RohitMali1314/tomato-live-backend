@@ -69,7 +69,13 @@ class OrderService {
                 INSERT INTO orders(id,customer_id,restaurant_id,status,total,pickup_lat,pickup_lng,drop_lat,drop_lng,created_at,updated_at,idem_key,request_hash)
                 VALUES (?,?,?,'PLACED',?,?,?,?,?,?,?,?,?)
                 """,id,actor.id(),restaurant,finalTotal,finalPickup.lat(),finalPickup.lng(),finalDrop.lat(),finalDrop.lng(),now,now,key,fingerprint));
-            return view(raw(id));
+            Map<String,Object> response=new LinkedHashMap<>();
+            response.put("id",id);response.put("customer_id",actor.id());response.put("restaurant_id",restaurant);
+            response.put("rider_id",null);response.put("status","PLACED");response.put("total",finalTotal);response.put("paid",false);
+            response.put("pickup_lat",finalPickup.lat());response.put("pickup_lng",finalPickup.lng());
+            response.put("drop_lat",finalDrop.lat());response.put("drop_lng",finalDrop.lng());
+            response.put("created_at",now);response.put("updated_at",now);response.put("assigned_at",null);
+            return response;
         }catch(DuplicateKeyException e){
             var rows=db.queryForList("SELECT * FROM orders WHERE customer_id=? AND idem_key=?",actor.id(),key);
             if(rows.isEmpty())throw e;
@@ -101,6 +107,7 @@ class OrderService {
         }
         if(next.equals("DELIVERED"))dispatch.release(DispatchService.s(o,"rider_id"));
         db.update("UPDATE orders SET status=?,updated_at=? WHERE id=?",next,now,id);
-        return view(raw(id));
+        o.put("status",next);o.put("updated_at",now);
+        return view(o);
     }
 }

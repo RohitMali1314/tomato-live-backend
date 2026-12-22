@@ -2,6 +2,7 @@ package com.tomato.live;
 
 import java.util.*;
 import java.util.concurrent.*;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -16,10 +17,16 @@ class DispatchService {
     final TransactionTemplate tx;
     final double radius;
     final int timeout;
+    final ExecutorService workers;
+    final int parallelism;
     DispatchService(JdbcTemplate db,PlatformTransactionManager manager,
-                    @Value("${tomato.radius-km}") double radius,@Value("${tomato.offer-seconds}") int timeout){
+                    @Value("${tomato.radius-km}") double radius,@Value("${tomato.offer-seconds}") int timeout,@Value("${tomato.dispatch-parallelism:6}") int parallelism){
         this.db=db;this.tx=new TransactionTemplate(manager);this.radius=radius;this.timeout=timeout;
-        if(radius<=0||radius>100||timeout<1)throw new IllegalArgumentException("Invalid dispatch settings");
+        if(radius<=0||radius>100||timeout<1||parallelism<1||parallelism>12)throw new IllegalArgumentException("Invalid dispatch settings");
+        this.parallelism=parallelism;
+        this.workers=Executors.newFixedThreadPool(parallelism);
+    }
+    @PreDestroy void shutdown(){workers.shutdownNow();
     }
     Map<String,Object> lockOrder(String id){
         var rows=db.queryForList("SELECT * FROM orders WHERE id=? FOR UPDATE",id);
@@ -38,9 +45,12 @@ class DispatchService {
     @Scheduled(fixedDelay=250)
     void work(){
         try{
-            var ids=db.queryForList("SELECT order_id FROM dispatch_jobs WHERE due_at<=? ORDER BY due_at LIMIT 400",String.class,Values.now());
-            // Distinct jobs are independent; one transaction per order, with bounded scheduler work.
-            for(String id:ids){try{tx.executeWithoutResult(t->dispatch(id));}catch(Exception e){org.slf4j.LoggerFactory.getLogger(getClass()).warn("Dispatch retry for {}",id,e);}}
+            var ids=db.queryForList("SELECT order_id FROM dispatch_jobs WHERE due_at<=? ORDER BY due_at LIMIT ?",String.class,Values.now(),parallelism*4);
+            // Each job locks its order and conditionally reserves capacity in its own transaction.
+            // Bounded parallelism overlaps cloud DB round trips without flooding the pool.
+            List<Callable<Void>> jobs=new ArrayList<>();
+            for(String id:ids)jobs.add(()->{try{tx.executeWithoutResult(t->dispatch(id));}catch(Exception e){org.slf4j.LoggerFactory.getLogger(getClass()).warn("Dispatch retry for {}",id,e);}return null;});
+            workers.invokeAll(jobs);
         }catch(Exception e){org.slf4j.LoggerFactory.getLogger(getClass()).warn("Dispatch polling failed",e);}
     }
     void dispatch(String id){
@@ -53,6 +63,9 @@ class DispatchService {
             var offer=pending.getFirst();long expiry=l(offer,"expires_at");
             if(expiry>now){db.update("UPDATE dispatch_jobs SET due_at=? WHERE order_id=?",expiry,id);return;}
             closeOffers(id,"EXPIRED");
+            // End the expiry transaction before acquiring a different rider's capacity lock.
+            db.update("UPDATE dispatch_jobs SET due_at=? WHERE order_id=?",now,id);
+            return;
         }
         var pickup=new Values.Point(d(order,"pickup_lat"),d(order,"pickup_lng"));
         double latSpan=radius/110.5;
@@ -69,10 +82,11 @@ class DispatchService {
         for(var r:candidates){
             String rider=s(r,"id");
             // Conditional UPDATE obtains rider row lock and rechecks capacity after waiting.
-            int reserved=db.update("UPDATE actors SET load_count=load_count+1 WHERE id=? AND role='RIDER' AND load_count<capacity",rider);
+            int reserved=db.update("""
+                UPDATE actors SET load_count=load_count+1 WHERE id=? AND role='RIDER' AND load_count<capacity
+                AND EXISTS (SELECT 1 FROM rider_locations WHERE rider_id=? AND seen_at>?)
+                """,rider,rider,Values.now()-60000);
             if(reserved!=1)continue;
-            Long seen=db.queryForObject("SELECT seen_at FROM rider_locations WHERE rider_id=?",Long.class,rider);
-            if(seen==null||seen<=Values.now()-60000){release(rider);continue;}
             long offered=Values.now(),expiry=offered+timeout*1000L;
             db.update("INSERT INTO offers(id,order_id,rider_id,status,expires_at,created_at) VALUES (?,?,?,'PENDING',?,?)",Values.id(),id,rider,expiry,offered);
             db.update("UPDATE dispatch_jobs SET due_at=? WHERE order_id=?",expiry,id);
