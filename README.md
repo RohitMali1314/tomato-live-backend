@@ -243,25 +243,4 @@ The performance update uses a bounded six-worker dispatch pool by default (DISPA
 - **Payment correctness:** verify HMAC over exact raw body plus timestamp, reject stale signatures, lock order, check amount, and persist unique payment event and paid flag in one transaction.
 - **Restart recovery:** due dispatch jobs and pending offers are persisted in PostgreSQL rather than only process memory.
 
-## Limitations and next steps
 
-- The benchmark represents synthetic API traffic and stored invariants at the time of observation; actual production peak throughput, outage recovery, and multi-instance concurrency require further measurement.
-- Dispatch uses geographic distance and a bounded batching preference; locked candidates can be skipped. Route planning is advisory and does not use real road networks. Per-order ETA does not model other batched stops or traffic.
-- Surge uses a sampled grid heuristic and changes assignment priority, not prices. Rate limiting is local to one instance, not a distributed abuse gateway.
-- SSE uses and compares database snapshots, not a durable event history. Reconnect gives current state. Larger deployments should use broker fan-out and a dedicated realtime gateway.
-- Already-assigned offline riders are not automatically reassigned. Production ops escalation, menu/catalog pricing, refunds, production account registration/revocation, road-aware routing and versioned migrations are future work.
-- The optional LLM planner requires a configured provider and live verification. The local grounded support mode and delay classifier are implemented without inventing order status.
-- Evaluation provisioning and mock payment are intentionally test-only. Never enable them for real customers. Monitor hosting availability and quotas until the required date.
-
-## AI usage log
-- ChatGPT assisted generating the initial Java backend, database schema, deployment setup, simulator, documentation and tests on 22 Dec 2026.
-- Additional AI-assisted performance update on 22 Dec 2026: bounded concurrent dispatch, batched seed, short auth cache and HTTPS simulator reuse.
-- Further AI-assisted performance update: PostgreSQL CTE, offer-cache, restaurant origin cache, and cache regression test.
-- AI-assisted original optional browser demo, eval-only payment provider, and frontend integration test; reviewed and tested locally against the Java backend.
-- AI-assisted SSE disconnect cleanup and regression test on 22 Dec 2026 (see SSE_FIX.md).
-- AI-assisted live security smoke-test script and documentation of owner-run clean benchmark on 22 Dec 2026 (see SECURITY_BENCHMARK.md).
-- AI-assisted token-bucket rate limiter, bounded storage, tests and live smoke-test script on 22 Dec 2026 (see RATE_LIMITING.md).
-- AI-assisted compatible-route dispatch ranking, route planner, zone-based surge signal and bonus smoke tests on 22 Dec 2026 (see BONUS_FEATURES.md).
-- Repository owner Rohit Mali ran local Maven tests, configured Java/Maven on Windows, created and pushed the repository, resolved Git credentials, configured Render and Neon environment variables, redeployed the changes, and ran live simulator and bonus tests. The final 116.4-second benchmark and bonus outputs were reported by the owner; subsequent aggregate database checks were performed read-only with AI assistance.
-- ChatGPT also assisted producing this final documentation and a project study handbook. This record discloses AI-assisted code and documentation; it is not a claim of independent authorship. The owner should verify the actual competition AI-use rules, review all implementation details and accurately report personal contributions before attesting to submission requirements.
-- Review walkthrough topics in ARCHITECTURE.md before submission.
