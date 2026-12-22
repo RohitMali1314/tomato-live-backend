@@ -1,0 +1,7 @@
+target/
+.git/
+.env
+data/
+*.zip
+*.log
+__pycache__/

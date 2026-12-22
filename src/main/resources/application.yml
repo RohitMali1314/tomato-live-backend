@@ -1,0 +1,37 @@
+server:
+  port: ${PORT:8080}
+  error:
+    include-message: never
+  shutdown: graceful
+spring:
+  datasource:
+    url: ${JDBC_DATABASE_URL:jdbc:h2:./data/tomato;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE}
+    username: ${DB_USER:sa}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 20
+  sql:
+    init:
+      mode: always
+  jackson:
+    default-property-inclusion: non_null
+  task:
+    scheduling:
+      pool:
+        size: 3
+  mvc:
+    async:
+      request-timeout: 1800000
+springdoc:
+  swagger-ui:
+    path: /docs
+tomato:
+  jwt-secret: ${JWT_SECRET:}
+  webhook-secret: ${WEBHOOK_SECRET:}
+  eval-enabled: ${EVAL_ENABLED:false}
+  admin-key: ${ADMIN_KEY:}
+  radius-km: ${DISPATCH_RADIUS_KM:8}
+  offer-seconds: ${OFFER_SECONDS:30}
+  ai-url: ${AI_URL:}
+  ai-key: ${AI_API_KEY:}
+  ai-model: ${AI_MODEL:gpt-4.1-mini}

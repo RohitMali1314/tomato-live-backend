@@ -1,0 +1,10 @@
+target/
+.env
+.env.*
+!.env.example
+data/
+.idea/
+.vscode/
+*.iml
+*.log
+__pycache__/
