@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Tomato Live | Dispatch workspace</title>
+  <meta name="description" content="Test real order dispatch, track riders, and inspect grounded support responses.">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="/demo.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
+  <script src="/demo.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><div class="brandmark" aria-hidden="true">T<span></span></div><div><strong>tomato<span class="brandlive">live</span></strong><small>Dispatch workspace</small></div></div>
+  <nav aria-label="Resources"><span class="health" id="health"><i></i> Checking API</span><a href="/docs" target="_blank" rel="noopener">API reference ↗</a><a href="https://github.com/RohitMali1314/tomato-live-backend" target="_blank" rel="noopener">Source ↗</a></nav>
+</header>
+<main class="shell">
+  <div class="headline">
+    <div><p class="overline">ORDER DISPATCH · REALTIME OPERATIONS</p><h1>One order.<br class="only-mobile"> Every step visible.</h1><p class="intro">Run a real test order from payment to delivery, inspect the dispatch offer, and follow the assigned rider.</p></div>
+    <div class="headline-actions"><button class="button primary" id="auto">Run end-to-end demo <span aria-hidden="true">→</span></button><button class="button secondary" id="session">New test session</button></div>
+  </div>
+  <div class="notice" id="notice" role="status"><i></i><span>Checking evaluation mode. All orders and actor accounts in this workspace are synthetic test data.</span></div>
+  <section class="stats" aria-label="Current order metrics">
+    <article class="stat"><div class="stat-label">Order status</div><strong id="order-status">No order</strong><span id="order-id">Create a test order to begin</span></article>
+    <article class="stat"><div class="stat-label">Payment</div><strong id="payment-status">—</strong><span id="payment-note">Signed mock webhook</span></article>
+    <article class="stat"><div class="stat-label">Delivery ETA</div><strong id="eta">—</strong><span id="eta-note">Available after rider assignment</span></article>
+    <article class="stat"><div class="stat-label">Tracking stream</div><strong id="stream-status">Disconnected</strong><span id="stream-note">Server-sent events</span></article>
+  </section>
+  <div class="workspace">
+    <section class="panel control">
+      <div class="panel-header"><div><h2>Order lifecycle</h2><p>Customer, restaurant and rider actions</p></div><span id="actor-badge" class="pill">No session</span></div>
+      <div class="orderform"><label for="amount">Order total (₹)</label><div class="amountrow"><input id="amount" type="number" min="1" max="100000" step="0.01" value="249"><button class="button primary" id="create">Place order</button></div></div>
+      <ol id="lifecycle" class="lifecycle">
+        <li data-step="PLACED"><span class="step-dot"></span><div><strong>Placed</strong><small>Customer created the order</small></div></li>
+        <li data-step="ACCEPTED"><span class="step-dot"></span><div><strong>Accepted</strong><small>Restaurant accepts paid order</small></div></li>
+        <li data-step="READY"><span class="step-dot"></span><div><strong>Ready</strong><small>Async dispatch begins</small></div></li>
+        <li data-step="PICKED_UP"><span class="step-dot"></span><div><strong>Picked up</strong><small>Assigned rider collects food</small></div></li>
+        <li data-step="DELIVERED"><span class="step-dot"></span><div><strong>Delivered</strong><small>Rider capacity released</small></div></li>
+      </ol>
+      <div class="action-grid">
+        <button class="button secondary" id="pay">Mock payment</button>
+        <button class="button secondary" id="accept">Restaurant accept</button>
+        <button class="button secondary" id="ready">Food ready</button>
+        <button class="button secondary" id="pickup">Record pickup</button>
+        <button class="button secondary" id="deliver">Record delivery</button>
+        <button class="button danger" id="cancel">Cancel order</button>
+      </div>
+      <div class="subhead"><h3>Rider offers</h3><span id="offer-count" class="pill">0</span></div>
+      <div id="offer-list" class="offers"><p class="empty">Offers appear after the order becomes READY.</p></div>
+      <div class="footnote">The worker chooses available riders; accepting an offer calls the authenticated rider API. No assignment is performed in this UI.</div>
+    </section>
+    <section class="panel tracking">
+      <div class="panel-header"><div><h2>Live delivery view</h2><p id="map-caption">Synthetic actors near Pune, India</p></div><span id="rider-badge" class="pill">Unassigned</span></div>
+      <div class="map-wrap"><div id="map" aria-label="Live rider map"></div><div class="map-fallback" id="map-fallback"><div class="map-grid"></div><span class="fallback-label">Coordinate view · approximate</span><div class="fallback-marker marker-shop" id="point-pickup">P</div><div class="fallback-marker marker-home" id="point-drop">D</div><div class="fallback-marker marker-rider" id="point-rider" hidden>R</div></div></div>
+      <div class="map-legend"><span><b class="legend-dot shop"></b> Restaurant</span><span><b class="legend-dot home"></b> Customer</span><span><b class="legend-dot rider"></b> Assigned rider</span></div>
+      <div class="tracking-detail"><div><small>Assigned rider</small><strong id="rider-id">—</strong></div><div><small>Last location received</small><strong id="rider-coordinate">—</strong></div></div>
+      <div class="tracking-controls"><button class="button secondary" id="move">Advance simulated rider</button><span id="ping-note">Location pings follow the test session.</span></div>
+      <p class="footnote">Rider movement is simulated by the browser and sent to the actual location API. The ETA is the server's estimate, not an external navigation prediction.</p>
+    </section>
+    <section class="panel support">
+      <div class="panel-header"><div><h2>Order support</h2><p>Grounded in the selected order</p></div><span class="pill" id="support-mode">Order tools</span></div>
+      <div class="answer" id="answer"><p>Ask a question after placing an order. Responses use current backend order and location data.</p></div>
+      <div class="suggestions"><button class="chip" data-question="Where is my order?">Where is my order?</button><button class="chip" data-question="Why is my order late?">Why is it late?</button></div>
+      <form id="ask-form"><label for="question" class="sr-only">Support question</label><input id="question" placeholder="Ask about this order" maxlength="300" autocomplete="off"><button class="button primary" type="submit" id="ask">Ask</button></form>
+    </section>
+    <section class="panel events">
+      <div class="panel-header"><div><h2>Activity stream</h2><p>Actual API responses and tracking events</p></div><button class="button textbutton" id="clear-log">Clear</button></div>
+      <div id="activity" role="log" aria-live="polite" class="activity"><p class="empty">No events yet.</p></div>
+    </section>
+  </div>
+  <footer><span>Tomato Live • Rohit Mali</span><span>Spring Boot · PostgreSQL · SSE</span><a href="/api/info" target="_blank" rel="noopener">Service info ↗</a></footer>
+</main>
+</body>
+</html>

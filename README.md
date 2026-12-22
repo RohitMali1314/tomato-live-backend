@@ -1,12 +1,12 @@
 # Tomato Live — Order dispatch & real-time tracking
-Backend-only Java 21 / Spring Boot / PostgreSQL implementation with a durable SQL dispatch queue, geospatial bounding-box search, JWT roles, SSE and tool-grounded support.
+Java 21 / Spring Boot / PostgreSQL backend with an optional integrated demo workspace with a durable SQL dispatch queue, geospatial bounding-box search, JWT roles, SSE and tool-grounded support.
 
 ## Run locally with Docker (recommended)
 1. Install Docker and Docker Compose.
 2. Copy `.env.example` to `.env` and replace every placeholder. Generate independent secrets (e.g. `openssl rand -hex 32`).
 3. **Evaluation deployment:** set `EVAL_ENABLED=true` and `WEBHOOK_SECRET` to the exact special value in your challenge brief. Do not commit the secret or your .env. Keep the JWT and admin keys private.
 4. Run `docker compose up --build -d`.
-5. Open http://localhost:8080/docs and http://localhost:8080/health.
+5. Open http://localhost:8080/ for the demo workspace, http://localhost:8080/docs for OpenAPI and http://localhost:8080/health for health.
 
 Alternative: install JDK 21 and Maven 3.9+, run `mvn test`, then `mvn spring-boot:run`. Without JDBC_DATABASE_URL, this uses a persistent local H2 database for development only; specify PostgreSQL for deployment. Environment variables must be exported before launching Maven. No separate Redis service is required.
 
@@ -16,7 +16,7 @@ Create a **new public** GitHub repository after the brief's unlock date. Upload 
 - Configure `JDBC_DATABASE_URL=jdbc:postgresql://<host>:5432/<database>` (include provider-required SSL options), `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`, `ADMIN_KEY`, `EVAL_ENABLED=true`, and the challenge webhook secret.
 - Keep OFFER_SECONDS=30 and DISPATCH_RADIUS_KM=8 for the evaluator.
 - Deploy one app instance; set health check to `/health`. Use a persistent non-sleeping plan and database through the deadline, verify uptime and SSE. A serverless/short-lived-function host is not suitable for the continuous worker.
-- Public URL (root) returns health and docs links. Test the live /docs, /health and API from a separate incognito browser, and run the simulator against the live URL before submission.
+- Public URL (root) opens the optional demo workspace; /api/info returns the service information. Test the live /docs, /health and API from a separate incognito browser, and run the simulator against the live URL before submission.
 
 No live hosting, GitHub upload, or uptime guarantee is provided by this archive. Choose a plan that stays up until the required date. Do not submit links before verifying them.
 
@@ -45,6 +45,11 @@ All errors use `{"error":{"code":"CONFLICT","message":"..."}}`. IDs are UUID str
 | POST | /api/payments/webhook | X-Signature; raw JSON signed with shared secret |
 | GET | /api/admin/delays | Admin JWT; current operational reason per active order (up to 200) |
 | POST | /api/support/ask | Customer/admin JWT; {"order_id":"...","question":"Where is my order?"} |
+
+### Integrated demo workspace
+Open the app root, then select **Run end-to-end demo**. This creates synthetic actors near Pune, places an order, generates a signed mock payment, sends the restaurant state transitions, polls the actual rider offers, accepts one, sends simulated rider coordinates to the actual location endpoint, then records pickup and delivery. Manual controls are also available. Tracking is an authenticated fetch-based SSE stream; the backend supplies status and ETA. The map draws approximate straight lines (not road navigation). If external map tiles or Leaflet cannot load, a schematic coordinate view remains available.
+
+The demo is enabled only with EVAL_ENABLED=true. GET /api/demo/config reports the flag; POST /api/eval/orders/{id}/mock-payment requires the owning customer JWT and calls the same signed-payment verification service as the required public webhook. It generates signatures server-side; the secret is not sent to the browser. No real payment is collected. The demo uses persistent synthetic records, not a mock database or hardcoded tracking. Avoid running demos during load benchmarks.
 
 ### Full order lifecycle
 Create with customer credentials:
@@ -97,6 +102,7 @@ Tests cover payment/forgery/replay, legal transitions, JWT ownership, concurrent
 | M7 | Grounded tool router, operational delay reason, optional LLM tool selection |
 | G1 | Integration race tests supplied |
 | G2 | Python 200-order/100-rider simulator supplied |
+| Optional UI | Same-origin test order dashboard, rider offers, tracking map and support |
 | Bonus | Capacity supports concurrent orders; route-aware batching, surge pricing and rate limiting are not implemented |
 
 ## Cloud performance tuning
@@ -107,5 +113,6 @@ The performance update uses a bounded six-worker dispatch pool by default (DISPA
 - ChatGPT assisted generating the initial Java backend, database schema, deployment setup, simulator, documentation and tests on 22 Dec 2026.
 - Additional AI-assisted performance update on 22 Dec 2026: bounded concurrent dispatch, batched seed, short auth cache and HTTPS simulator reuse.
 - Further AI-assisted performance update: PostgreSQL CTE, offer-cache, restaurant origin cache, and cache regression test.
+- AI-assisted original optional browser demo, eval-only payment provider, and frontend integration test; reviewed and tested locally against the Java backend.
 - Repository owner must review, run, validate and modify the code, and add their actual work and test/deployment results here. Do not claim independent authorship of AI-generated portions; follow the competition rules for AI use and the walkthrough declaration.
 - Review walkthrough topics in ARCHITECTURE.md before submission.

@@ -12,7 +12,8 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 class ApiController {
     final Auth auth;final ActorService actors;final OrderService orders;final DispatchService dispatch;final TrackingService tracking;final PaymentService payments;final SupportService support;
     ApiController(Auth auth,ActorService actors,OrderService orders,DispatchService dispatch,TrackingService tracking,PaymentService payments,SupportService support){this.auth=auth;this.actors=actors;this.orders=orders;this.dispatch=dispatch;this.tracking=tracking;this.payments=payments;this.support=support;}
-    @GetMapping("/") Map<String,Object> root(){return Map.of("service","Tomato Live","status","UP","docs","/docs","health","/health");}
+    @GetMapping("/") ResponseEntity<Void> root(){return ResponseEntity.status(303).location(java.net.URI.create("/demo.html")).build();}
+    @GetMapping("/api/info") Map<String,Object> info(){return Map.of("service","Tomato Live","status","UP","docs","/docs","health","/health");}
     @GetMapping("/health") Map<String,Object> health(){orders.health();return Map.of("status","UP");}
     @Operation(summary="Create test actors; environment gated")
     @PostMapping("/api/eval/actors") Map<String,Object> seed(@RequestBody Map<String,Object> input){return actors.seed(input);}

@@ -63,6 +63,20 @@ class TomatoIntegrationTest {
         assertThat(db.queryForObject("SELECT load_count FROM actors WHERE id=?",Integer.class,id(rider))).isZero();
         mvc.perform(post("/api/support/ask").header("Authorization",tok(customer)).contentType("application/json").content(json.writeValueAsString(Map.of("order_id",order,"question","Where is my order?")))).andExpect(status().isOk()).andExpect(jsonPath("$.order.status").value("DELIVERED"));
     }
+    @Test void demoPageAndPaymentOwnership()throws Exception{
+        mvc.perform(get("/")).andExpect(status().isSeeOther()).andExpect(redirectedUrl("/demo.html"));
+        mvc.perform(get("/demo.html")).andExpect(status().isOk());
+        mvc.perform(get("/api/demo/config")).andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(true));
+        var actors=seed(1,2,2);var owner=actors.get("customers").get(0);var other=actors.get("customers").get(1);
+        String order=id(parse(create(actors,Values.id())));
+        String url="/api/eval/orders/"+order+"/mock-payment";
+        mvc.perform(post(url)).andExpect(status().isUnauthorized());
+        mvc.perform(post(url).header("Authorization",tok(other))).andExpect(status().isForbidden());
+        mvc.perform(post(url).header("Authorization",tok(owner))).andExpect(status().isOk()).andExpect(jsonPath("$.paid").value(true));
+        mvc.perform(post(url).header("Authorization",tok(owner))).andExpect(status().isOk()).andExpect(jsonPath("$.already_paid").value(true));
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM payment_events WHERE order_id=?",Integer.class,order)).isEqualTo(1);
+        transition(actors.get("restaurants").get(0),order,"ACCEPTED",200);
+    }
     @Test void healthAndTracking()throws Exception{
         mvc.perform(get("/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
         var a=seed(1,1,1);var customer=a.get("customers").get(0);var rider=a.get("riders").get(0);

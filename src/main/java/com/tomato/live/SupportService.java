@@ -48,7 +48,7 @@ class SupportService {
             default->"The order is in a final state.";
         };
         String answer="Order "+id+" is "+state.get("status")+". "+detail;
-        if(state.get("eta_seconds") instanceof Number n)answer+=" Estimated arrival in "+Math.max(1,(n.longValue()+59)/60)+" minutes (approximate).";
+        if(!Set.of("DELIVERED","CANCELLED").contains(state.get("status"))&&state.get("eta_seconds") instanceof Number n)answer+=" Estimated arrival in "+Math.max(1,(n.longValue()+59)/60)+" minutes (approximate).";
         else if(!Set.of("DELIVERED","CANCELLED").contains(state.get("status")))answer+=" A reliable ETA is not available yet.";
         return Map.of("answer",answer,"delay_reason",reason,"order",state,"tool_calls",List.of(Map.of("name","get_order_tracking","arguments",Map.of("order_id",id)),Map.of("name","classify_delay","arguments",Map.of("order_id",id))),"mode",modelPlanned?"model_tool_call":"grounded_tool_router");
     }

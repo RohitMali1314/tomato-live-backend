@@ -53,7 +53,7 @@ JWT signed with per-deployment secret, exp validated, actor role rechecked in DB
 SSE sessions send immediate and changed snapshots; polling is once/sec per distinct subscribed order, so no sticky event loss after reconnect. Approx ETA uses Haversine, 22 km/h average speed, detour factor 1.25 and 90s pickup handling. Omits ETA for offline/unassigned customers; no invented traffic estimates. Support uses a tool interface for authorized order facts then deterministic delay classifier. Optional model can select tool; never allowed to supply final factual content or change ownership scope. At scale, replace polling with broker fan-out and dedicated gateway.
 
 ## Limitations and next steps
-- No frontend required, Swagger acts as a manual client.
+- The optional static browser demo is served by Spring Boot; it is a test harness rather than a production customer application. Swagger remains available. The demo calls the same API and reads authenticated SSE, while generating synthetic location pings. The eval-only mock-payment endpoint signs an event server-side and delegates to the existing verifier; real webhook contract and secrets remain unchanged. External map assets have an approximate coordinate fallback. Tokens are kept only in browser memory.
 - Single app instance recommended; SSE snapshots work across instances against DB but scheduler/queue throughput and failover need more load testing.
 - PostgreSQL schema SQL is initial schema, not versioned migrations.
 - No full production signup/password recovery, catalog pricing/refunds, routing engine, route-optimized batches, surge, rate limiting, metrics dashboards or reassignment of already assigned offline deliveries.
