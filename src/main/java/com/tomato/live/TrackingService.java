@@ -1,5 +1,6 @@
 package com.tomato.live;
 
+import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,9 +44,12 @@ class TrackingService {
         if(subscriptions.size()>=5000)throw new ApiException(503,"STREAM_CAPACITY","Tracking connections at capacity");
         var emitter=new SseEmitter(30*60*1000L);String key=Values.id();
         var sub=new Subscription(orderId,emitter,new java.util.concurrent.atomic.AtomicReference<>());
+        var initial=snapshot(orderId);
+        emitter.onCompletion(()->subscriptions.remove(key,sub));
+        emitter.onTimeout(()->{if(subscriptions.remove(key,sub))emitter.complete();});
+        emitter.onError(e->subscriptions.remove(key,sub));
         subscriptions.put(key,sub);
-        emitter.onCompletion(()->subscriptions.remove(key));emitter.onTimeout(()->{subscriptions.remove(key);emitter.complete();});emitter.onError(e->subscriptions.remove(key));
-        send(key,sub,snapshot(orderId),true);
+        send(key,sub,initial,true);
         return emitter;
     }
     @Scheduled(fixedDelay=1000)
@@ -53,14 +57,23 @@ class TrackingService {
         Map<String,Map<String,Object>> snapshots=new HashMap<>();
         for(var e:subscriptions.entrySet()){
             try{var state=snapshots.computeIfAbsent(e.getValue().orderId(),this::snapshot);send(e.getKey(),e.getValue(),state,false);}
-            catch(Exception ex){subscriptions.remove(e.getKey());e.getValue().emitter().complete();}
+            catch(Exception ex){
+                var sub=e.getValue();
+                if(subscriptions.remove(e.getKey(),sub))sub.emitter().completeWithError(ex);
+            }
         }
     }
     void send(String key,Subscription s,Map<String,Object> data,boolean initial){
+        if(subscriptions.get(key)!=s)return;
         try{
             if(initial||!data.equals(s.last().get())){
                 s.emitter().send(SseEmitter.event().name("tracking").data(data));s.last().set(data);
             }else if(Values.now()/1000%15==0)s.emitter().send(SseEmitter.event().comment("heartbeat"));
-        }catch(Exception e){subscriptions.remove(key);s.emitter().complete();}
+        }catch(IOException disconnected){
+            // Socket already failed. A second complete/flush can produce another async error.
+            subscriptions.remove(key,s);
+        }catch(RuntimeException e){
+            if(subscriptions.remove(key,s))s.emitter().completeWithError(e);
+        }
     }
 }

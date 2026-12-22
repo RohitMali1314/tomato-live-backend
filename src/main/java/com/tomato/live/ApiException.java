@@ -31,6 +31,12 @@ class Errors {
     ResponseEntity<?> missing(Exception e){return ResponseEntity.status(404).contentType(MediaType.APPLICATION_JSON).body(body("NOT_FOUND","Endpoint not found"));}
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     ResponseEntity<?> method(Exception e){return ResponseEntity.status(405).contentType(MediaType.APPLICATION_JSON).body(body("METHOD_NOT_ALLOWED","Unsupported HTTP method"));}
+    @ExceptionHandler(org.springframework.web.context.request.async.AsyncRequestNotUsableException.class)
+    void disconnected(org.springframework.web.context.request.async.AsyncRequestNotUsableException e,
+                      jakarta.servlet.http.HttpServletResponse response){
+        // The response cannot be written anymore. Do not attempt a second JSON error body.
+        org.slf4j.LoggerFactory.getLogger(Errors.class).debug("Async response closed",e);
+    }
     @ExceptionHandler(Exception.class)
     ResponseEntity<?> fallback(Exception e){org.slf4j.LoggerFactory.getLogger(Errors.class).error("Request failed",e);return ResponseEntity.status(500).contentType(MediaType.APPLICATION_JSON).body(body("INTERNAL_ERROR","Request could not be completed"));}
 }

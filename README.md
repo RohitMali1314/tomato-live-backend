@@ -114,5 +114,6 @@ The performance update uses a bounded six-worker dispatch pool by default (DISPA
 - Additional AI-assisted performance update on 22 Dec 2026: bounded concurrent dispatch, batched seed, short auth cache and HTTPS simulator reuse.
 - Further AI-assisted performance update: PostgreSQL CTE, offer-cache, restaurant origin cache, and cache regression test.
 - AI-assisted original optional browser demo, eval-only payment provider, and frontend integration test; reviewed and tested locally against the Java backend.
+- AI-assisted SSE disconnect cleanup and regression test on 22 Dec 2026 (see SSE_FIX.md).
 - Repository owner must review, run, validate and modify the code, and add their actual work and test/deployment results here. Do not claim independent authorship of AI-generated portions; follow the competition rules for AI use and the walkthrough declaration.
 - Review walkthrough topics in ARCHITECTURE.md before submission.
