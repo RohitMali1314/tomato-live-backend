@@ -73,6 +73,17 @@ class TomatoIntegrationTest {
         assertThat(stream.getResponse().getContentAsString()).contains("event:tracking","eta_seconds","19.077");
         stream.getRequest().getAsyncContext().complete();
     }
+    @Test void offerCacheInvalidatesOnCreationAndCancellation()throws Exception{
+        var a=seed(1,1,1);var rider=a.get("riders").get(0);var customer=a.get("customers").get(0);
+        // Prime the empty read cache; a successful assignment must invalidate it.
+        mvc.perform(get("/api/riders/"+id(rider)+"/offers").header("Authorization",tok(rider)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.offers.length()").value(0));
+        String order=ready(a);waitOffer(rider,order);
+        transition(customer,order,"CANCELLED",200);
+        mvc.perform(get("/api/riders/"+id(rider)+"/offers").header("Authorization",tok(rider)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.offers.length()").value(0));
+        assertThat(db.queryForObject("SELECT load_count FROM actors WHERE id=?",Integer.class,id(rider))).isZero();
+    }
     @Test void concurrentCreationAndCapacity()throws Exception{
         var a=seed(1,1,2);var rider=a.get("riders").get(0);
         try(var pool=Executors.newVirtualThreadPerTaskExecutor()){

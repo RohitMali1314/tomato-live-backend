@@ -104,7 +104,7 @@ def rider_loop(rider):
         except Exception as e:
             with lock:stats["rider_errors"]+=1
             if not stop.is_set(): print(e)
-        stop.wait(1.0)
+        stop.wait(1.5)
 
 actors=request("/api/eval/actors","POST",{"riders":args.riders,"restaurants":5,"customers":20,"near":{"lat":19.076,"lng":72.8777},"rider_capacity":2})
 riders=actors["riders"];restaurants=actors["restaurants"];customers=actors["customers"]

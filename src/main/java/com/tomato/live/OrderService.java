@@ -16,6 +16,20 @@ class OrderService {
     final DispatchService dispatch;
     final TransactionTemplate tx;
     final ObjectMapper json;
+    record Origin(Values.Point point,long expiresAt){}
+    final java.util.concurrent.ConcurrentHashMap<String,Origin> restaurantOrigins=new java.util.concurrent.ConcurrentHashMap<>();
+    Values.Point restaurantOrigin(String id){
+        long now=Values.now();
+        Origin known=restaurantOrigins.get(id);
+        if(known!=null&&known.expiresAt()>now)return known.point();
+        var restaurants=db.queryForList("SELECT lat,lng FROM actors WHERE id=? AND role='RESTAURANT'",id);
+        if(restaurants.isEmpty())throw ApiException.bad("Unknown restaurant");
+        var r=restaurants.getFirst();
+        var point=new Values.Point(DispatchService.d(r,"lat"),DispatchService.d(r,"lng"));
+        if(restaurantOrigins.size()>=2048)restaurantOrigins.entrySet().removeIf(e->e.getValue().expiresAt()<=now);
+        if(restaurantOrigins.size()<2048)restaurantOrigins.put(id,new Origin(point,now+30000));
+        return point;
+    }
     OrderService(JdbcTemplate db,DispatchService dispatch,PlatformTransactionManager manager,ObjectMapper json){
         this.db=db;this.dispatch=dispatch;this.tx=new TransactionTemplate(manager);this.json=json;
     }
@@ -38,9 +52,7 @@ class OrderService {
     Map<String,Object> create(Auth.Actor actor,String key,Map<String,Object> in){
         if(key==null||key.isBlank()||key.length()>200)throw ApiException.bad("Idempotency-Key must contain 1-200 characters");
         String restaurant=Values.str(in,"restaurant_id","restaurantId");
-        var restaurants=db.queryForList("SELECT lat,lng FROM actors WHERE id=? AND role='RESTAURANT'",restaurant);
-        if(restaurants.isEmpty())throw ApiException.bad("Unknown restaurant");
-        var r=restaurants.getFirst();var pickup=new Values.Point(DispatchService.d(r,"lat"),DispatchService.d(r,"lng"));
+        var pickup=restaurantOrigin(restaurant);
         Object p=Values.first(in,"pickup","pickup_location","restaurant_location");
         if(p instanceof Map<?,?>)pickup=Values.point(Values.map(p));
         Object destination=Values.first(in,"dropoff","delivery_location","delivery_address","destination","dropoff_location","customer_location","delivery","drop_off");

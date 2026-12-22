@@ -9,6 +9,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.scheduling.annotation.Scheduled;
 
 @Service
@@ -19,11 +21,54 @@ class DispatchService {
     final int timeout;
     final ExecutorService workers;
     final int parallelism;
+    final boolean postgres;
+    record OfferSnapshot(List<Map<String,Object>> rows,long validUntil){}
+    final ConcurrentHashMap<String,OfferSnapshot> offerCache=new ConcurrentHashMap<>();
+
+    // PostgreSQL-only fast path. The outer transaction already holds the order lock.
+    // SKIP LOCKED avoids waiting on a rider being reserved by another worker.
+    static final String PG_ASSIGN_SQL="""
+        WITH candidate AS MATERIALIZED (
+            SELECT a.id FROM rider_locations l JOIN actors a ON a.id=l.rider_id
+            CROSS JOIN LATERAL (
+                SELECT 12742.0*asin(sqrt(LEAST(1.0,GREATEST(0.0,
+                    power(sin(radians(l.lat-?)/2),2)
+                    +cos(radians(?))*cos(radians(l.lat))*power(sin(radians(l.lng-?)/2),2)
+                )))) AS km
+            ) dist
+            WHERE l.seen_at>? AND a.role='RIDER' AND a.load_count<a.capacity
+              AND l.lat BETWEEN ? AND ? AND (ABS(l.lng-?)<=? OR ABS(l.lng-?)>=?)
+              AND dist.km<=?
+              AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.order_id=? AND o.rider_id=a.id AND o.status='EXPIRED' AND o.created_at>?)
+            ORDER BY dist.km,a.id LIMIT 1 FOR UPDATE OF a SKIP LOCKED
+        ), reserved AS (
+            UPDATE actors a SET load_count=a.load_count+1 FROM candidate c
+            WHERE a.id=c.id AND a.load_count<a.capacity
+            RETURNING a.id
+        ), inserted AS (
+            INSERT INTO offers(id,order_id,rider_id,status,expires_at,created_at)
+            SELECT ?,?,id,'PENDING',?,? FROM reserved RETURNING rider_id
+        ), reschedule AS (
+            UPDATE dispatch_jobs SET due_at=CASE WHEN EXISTS(SELECT 1 FROM inserted) THEN ? ELSE ? END
+            WHERE order_id=? RETURNING order_id
+        )
+        SELECT rider_id FROM inserted
+        """;
+    void invalidateOffers(String rider){
+        // Publish only after commit. A concurrent GET that read the old snapshot
+        // can be stale for at most the short TTL; accepting always reads the DB.
+        Runnable invalidate=()->offerCache.remove(rider);
+        if(TransactionSynchronizationManager.isSynchronizationActive()){
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
+                @Override public void afterCommit(){invalidate.run();}
+            });
+        }else invalidate.run();
+    }
     DispatchService(JdbcTemplate db,PlatformTransactionManager manager,
-                    @Value("${tomato.radius-km}") double radius,@Value("${tomato.offer-seconds}") int timeout,@Value("${tomato.dispatch-parallelism:6}") int parallelism){
+                    @Value("${tomato.radius-km}") double radius,@Value("${tomato.offer-seconds}") int timeout,@Value("${tomato.dispatch-parallelism:6}") int parallelism,@Value("${spring.datasource.url}") String jdbcUrl){
         this.db=db;this.tx=new TransactionTemplate(manager);this.radius=radius;this.timeout=timeout;
         if(radius<=0||radius>100||timeout<1||parallelism<1||parallelism>12)throw new IllegalArgumentException("Invalid dispatch settings");
-        this.parallelism=parallelism;
+        this.parallelism=parallelism;this.postgres=jdbcUrl.startsWith("jdbc:postgresql:");
         this.workers=Executors.newFixedThreadPool(parallelism);
     }
     @PreDestroy void shutdown(){workers.shutdownNow();
@@ -39,13 +84,20 @@ class DispatchService {
     void release(String rider){if(rider!=null&&db.update("UPDATE actors SET load_count=load_count-1 WHERE id=? AND load_count>0",rider)!=1)throw new IllegalStateException("Capacity invariant violated");}
     void closeOffers(String orderId,String status){
         for(var o:db.queryForList("SELECT * FROM offers WHERE order_id=? AND status='PENDING'",orderId)){
-            db.update("UPDATE offers SET status=? WHERE id=?",status,o.get("id"));release(s(o,"rider_id"));
+            db.update("UPDATE offers SET status=? WHERE id=?",status,o.get("id"));release(s(o,"rider_id"));invalidateOffers(s(o,"rider_id"));
         }
     }
     @Scheduled(fixedDelay=250)
     void work(){
         try{
-            var ids=db.queryForList("SELECT order_id FROM dispatch_jobs WHERE due_at<=? ORDER BY due_at LIMIT ?",String.class,Values.now(),parallelism*4);
+            long now=Values.now();
+            var ids=db.queryForList("""
+                SELECT j.order_id FROM dispatch_jobs j WHERE j.due_at<=?
+                  AND (EXISTS (SELECT 1 FROM offers o WHERE o.order_id=j.order_id AND o.status='PENDING')
+                    OR EXISTS (SELECT 1 FROM rider_locations l JOIN actors a ON a.id=l.rider_id
+                        WHERE l.seen_at>? AND a.load_count<a.capacity))
+                ORDER BY j.due_at LIMIT ?
+                """,String.class,now,now-60000,parallelism*4);
             // Each job locks its order and conditionally reserves capacity in its own transaction.
             // Bounded parallelism overlaps cloud DB round trips without flooding the pool.
             List<Callable<Void>> jobs=new ArrayList<>();
@@ -54,9 +106,19 @@ class DispatchService {
         }catch(Exception e){org.slf4j.LoggerFactory.getLogger(getClass()).warn("Dispatch polling failed",e);}
     }
     void dispatch(String id){
-        var order=lockOrder(id);long now=Values.now();
-        var jobs=db.queryForList("SELECT due_at FROM dispatch_jobs WHERE order_id=?",id);
-        if(jobs.isEmpty()||l(jobs.getFirst(),"due_at")>now)return;
+        Map<String,Object> order; long due;
+        if(postgres){
+            var locked=db.queryForList("SELECT o.*,j.due_at FROM orders o JOIN dispatch_jobs j ON j.order_id=o.id WHERE o.id=? FOR UPDATE OF o",id);
+            if(locked.isEmpty())return;
+            order=locked.getFirst();due=l(order,"due_at");
+        }else{
+            order=lockOrder(id);
+            var jobs=db.queryForList("SELECT due_at FROM dispatch_jobs WHERE order_id=?",id);
+            if(jobs.isEmpty())return;
+            due=l(jobs.getFirst(),"due_at");
+        }
+        long now=Values.now();
+        if(due>now)return;
         if(!"READY".equals(s(order,"status"))||order.get("rider_id")!=null){db.update("DELETE FROM dispatch_jobs WHERE order_id=?",id);return;}
         var pending=db.queryForList("SELECT * FROM offers WHERE order_id=? AND status='PENDING'",id);
         if(!pending.isEmpty()){
@@ -70,7 +132,16 @@ class DispatchService {
         var pickup=new Values.Point(d(order,"pickup_lat"),d(order,"pickup_lng"));
         double latSpan=radius/110.5;
         double lngSpan=Math.min(180,radius/(110.5*Math.max(0.001,Math.abs(Math.cos(Math.toRadians(pickup.lat()))))));
-        // One city, use indexed bounding box then exact Haversine sorting.
+        if(postgres){
+            long offered=Values.now(),expiry=offered+timeout*1000L;
+            var selected=db.queryForList(PG_ASSIGN_SQL,String.class,
+                pickup.lat(),pickup.lat(),pickup.lng(),offered-60000,
+                pickup.lat()-latSpan,pickup.lat()+latSpan,pickup.lng(),lngSpan,pickup.lng(),360-lngSpan,
+                radius,id,offered-120000,Values.id(),id,expiry,offered,expiry,offered+1500,id);
+            if(!selected.isEmpty())invalidateOffers(selected.getFirst());
+            return;
+        }
+        // H2 compatibility path: indexed bounding box then exact Haversine sorting.
         var candidates=db.queryForList("""
             SELECT a.id,l.lat,l.lng FROM rider_locations l JOIN actors a ON a.id=l.rider_id
             WHERE l.seen_at>? AND a.load_count<a.capacity
@@ -90,6 +161,7 @@ class DispatchService {
             long offered=Values.now(),expiry=offered+timeout*1000L;
             db.update("INSERT INTO offers(id,order_id,rider_id,status,expires_at,created_at) VALUES (?,?,?,'PENDING',?,?)",Values.id(),id,rider,expiry,offered);
             db.update("UPDATE dispatch_jobs SET due_at=? WHERE order_id=?",expiry,id);
+            invalidateOffers(rider);
             return;
         }
         db.update("UPDATE dispatch_jobs SET due_at=? WHERE order_id=?",now+1000,id);
@@ -111,9 +183,26 @@ class DispatchService {
         db.update("UPDATE orders SET rider_id=?,assigned_at=?,updated_at=? WHERE id=?",rider,now,now,id);
         db.update("UPDATE offers SET status='ACCEPTED' WHERE id=?",offerId);
         db.update("DELETE FROM dispatch_jobs WHERE order_id=?",id);
+        invalidateOffers(rider);
         return Map.of("offer_id",offerId,"order_id",id,"status","ACCEPTED");
     }
     List<Map<String,Object>> offers(String rider){
-        return db.queryForList("SELECT id AS offer_id,order_id FROM offers WHERE rider_id=? AND status='PENDING' AND expires_at>? ORDER BY created_at",rider,Values.now());
+        long now=Values.now();
+        if(offerCache.size()>4096)offerCache.entrySet().removeIf(e->e.getValue().validUntil()<=now);
+        OfferSnapshot snapshot=offerCache.get(rider);
+        if(snapshot==null||snapshot.validUntil()<=now){
+            // Never hold a cache map lock across a JDBC query / transaction commit.
+            snapshot=readOffers(rider,now);
+            if(offerCache.size()<4096||offerCache.containsKey(rider))offerCache.put(rider,snapshot);
+        }
+        List<Map<String,Object>> response=new ArrayList<>();
+        for(var offer:snapshot.rows())if(l(offer,"expires_at")>now){
+            response.add(Map.of("offer_id",offer.get("offer_id"),"order_id",offer.get("order_id")));
+        }
+        return response;
+    }
+    OfferSnapshot readOffers(String rider,long now){
+        var pending=db.queryForList("SELECT id AS offer_id,order_id,expires_at FROM offers WHERE rider_id=? AND status='PENDING' AND expires_at>? ORDER BY created_at",rider,now);
+        return new OfferSnapshot(List.copyOf(pending),now+5000);
     }
 }
