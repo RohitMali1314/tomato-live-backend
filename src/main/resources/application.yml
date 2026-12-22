@@ -33,6 +33,11 @@ tomato:
   radius-km: ${DISPATCH_RADIUS_KM:8}
   dispatch-parallelism: ${DISPATCH_PARALLELISM:6}
   offer-seconds: ${OFFER_SECONDS:30}
+  rate-limit-enabled: ${RATE_LIMIT_ENABLED:true}
+  rate-general-per-minute: ${RATE_GENERAL_PER_MINUTE:600}
+  rate-general-burst: ${RATE_GENERAL_BURST:300}
+  rate-location-per-minute: ${RATE_LOCATION_PER_MINUTE:60}
+  rate-location-burst: ${RATE_LOCATION_BURST:10}
   ai-url: ${AI_URL:}
   ai-key: ${AI_API_KEY:}
   ai-model: ${AI_MODEL:gpt-4.1-mini}

@@ -10,14 +10,14 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 
 @RestController
 class ApiController {
-    final Auth auth;final ActorService actors;final OrderService orders;final DispatchService dispatch;final TrackingService tracking;final PaymentService payments;final SupportService support;
-    ApiController(Auth auth,ActorService actors,OrderService orders,DispatchService dispatch,TrackingService tracking,PaymentService payments,SupportService support){this.auth=auth;this.actors=actors;this.orders=orders;this.dispatch=dispatch;this.tracking=tracking;this.payments=payments;this.support=support;}
+    final Auth auth;final ActorService actors;final OrderService orders;final DispatchService dispatch;final TrackingService tracking;final PaymentService payments;final SupportService support;final RateLimiter limiter;
+    ApiController(Auth auth,ActorService actors,OrderService orders,DispatchService dispatch,TrackingService tracking,PaymentService payments,SupportService support,RateLimiter limiter){this.auth=auth;this.actors=actors;this.orders=orders;this.dispatch=dispatch;this.tracking=tracking;this.payments=payments;this.support=support;this.limiter=limiter;}
     @GetMapping("/") ResponseEntity<Void> root(){return ResponseEntity.status(303).location(java.net.URI.create("/demo.html")).build();}
     @GetMapping("/api/info") Map<String,Object> info(){return Map.of("service","Tomato Live","status","UP","docs","/docs","health","/health");}
     @GetMapping("/health") Map<String,Object> health(){orders.health();return Map.of("status","UP");}
     @Operation(summary="Create test actors; environment gated")
-    @PostMapping("/api/eval/actors") Map<String,Object> seed(@RequestBody Map<String,Object> input){return actors.seed(input);}
-    @PostMapping("/api/auth/admin") Map<String,Object> admin(@RequestHeader("X-Admin-Key")String key){return actors.admin(key);}
+    @PostMapping("/api/eval/actors") Map<String,Object> seed(@RequestBody Map<String,Object> input){limiter.publicEndpoint("eval");return actors.seed(input);}
+    @PostMapping("/api/auth/admin") Map<String,Object> admin(@RequestHeader("X-Admin-Key")String key){limiter.publicEndpoint("admin");return actors.admin(key);}
     @SecurityRequirement(name="bearerAuth")
     @PostMapping("/api/admin/actors") Map<String,Object> provision(HttpServletRequest request,@RequestBody Map<String,Object> input){auth.require(request,"ADMIN");return actors.provision(input);}
     @SecurityRequirement(name="bearerAuth")
@@ -35,7 +35,7 @@ class ApiController {
     @GetMapping("/api/riders/{id}/offers") Map<String,Object> offers(HttpServletRequest request,@PathVariable String id){auth.rider(auth.require(request,"RIDER","ADMIN"),id);return Map.of("offers",dispatch.offers(id));}
     @SecurityRequirement(name="bearerAuth")
     @PostMapping("/api/riders/{id}/offers/{offerId}/accept") Map<String,Object> accept(HttpServletRequest request,@PathVariable String id,@PathVariable String offerId){auth.rider(auth.require(request,"RIDER","ADMIN"),id);return dispatch.accept(id,offerId);}
-    @PostMapping("/api/payments/webhook") Map<String,Object> payment(@RequestHeader("X-Signature")String signature,@RequestBody byte[] body){return payments.process(signature,body);}
+    @PostMapping("/api/payments/webhook") Map<String,Object> payment(@RequestHeader("X-Signature")String signature,@RequestBody byte[] body){limiter.publicEndpoint("webhook");return payments.process(signature,body);}
     @SecurityRequirement(name="bearerAuth")
     @GetMapping("/api/admin/delays") Map<String,Object> delays(HttpServletRequest request){auth.require(request,"ADMIN");return support.ops();}
     @SecurityRequirement(name="bearerAuth")

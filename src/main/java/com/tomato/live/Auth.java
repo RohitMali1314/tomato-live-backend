@@ -15,6 +15,7 @@ class Auth {
     private final String secret;
     private final ObjectMapper json;
     private final JdbcTemplate db;
+    private final RateLimiter limiter;
     // Roles never change through the API. A short bounded positive cache saves a DB
     // round trip per location ping / offer poll and limits stale privilege lifetime.
     private final java.util.concurrent.ConcurrentHashMap<Actor,Long> verified=new java.util.concurrent.ConcurrentHashMap<>();
@@ -28,10 +29,10 @@ class Auth {
         if(verified.size()<4096)verified.put(actor,now+30000);
         return true;
     }
-    Auth(@Value("${tomato.jwt-secret}") String key,ObjectMapper json,JdbcTemplate db){
+    Auth(@Value("${tomato.jwt-secret}") String key,ObjectMapper json,JdbcTemplate db,RateLimiter limiter){
         if(!key.isBlank()&&key.length()<32)throw new IllegalStateException("JWT_SECRET must be at least 32 characters");
         this.secret=key.isBlank()?UUID.randomUUID()+UUID.randomUUID().toString():key;
-        this.json=json;this.db=db;
+        this.json=json;this.db=db;this.limiter=limiter;
     }
     private static String enc(byte[] b){return Base64.getUrlEncoder().withoutPadding().encodeToString(b);}
     String issue(String id,String role){
@@ -56,6 +57,11 @@ class Auth {
             a=new Actor(id,role);
             if(!active(a))throw unauthorized();
         }catch(Exception e){throw unauthorized();}
+        if(req.getAttribute("tomato.rate.checked")==null){
+            String path=req.getRequestURI();
+            limiter.actor(a.id(), "POST".equals(req.getMethod())&&path.startsWith("/api/riders/")&&path.endsWith("/location"));
+            req.setAttribute("tomato.rate.checked",Boolean.TRUE);
+        }
         if(allowed.length>0&&!Arrays.asList(allowed).contains(a.role()))throw ApiException.forbidden();
         return a;
     }

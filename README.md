@@ -106,7 +106,10 @@ Run `python scripts/security_test.py --base YOUR_DEPLOYED_URL` with the configur
 | G1 | Integration race tests supplied |
 | G2 | Python 200-order/100-rider simulator supplied |
 | Optional UI | Same-origin test order dashboard, rider offers, tracking map and support |
-| Bonus | Capacity supports concurrent orders; route-aware batching, surge pricing and rate limiting are not implemented |
+| Bonus | Configurable instance-local token-bucket rate limiting implemented; route-aware batching and surge-aware assignment not implemented |
+
+## Bonus: Rate limiting
+Default enabled, independent actor/location budgets and shared budgets on public eval/admin/webhook routes. See RATE_LIMITING.md for HTTP 429 behavior, settings and the live smoke test.
 
 ## Cloud performance tuning
 
@@ -119,5 +122,6 @@ The performance update uses a bounded six-worker dispatch pool by default (DISPA
 - AI-assisted original optional browser demo, eval-only payment provider, and frontend integration test; reviewed and tested locally against the Java backend.
 - AI-assisted SSE disconnect cleanup and regression test on 22 Dec 2026 (see SSE_FIX.md).
 - AI-assisted live security smoke-test script and documentation of owner-run clean benchmark on 22 Dec 2026 (see SECURITY_BENCHMARK.md).
+- AI-assisted token-bucket rate limiter, bounded storage, tests and live smoke-test script on 22 Dec 2026 (see RATE_LIMITING.md).
 - Repository owner must review, run, validate and modify the code, and add their actual work and test/deployment results here. Do not claim independent authorship of AI-generated portions; follow the competition rules for AI use and the walkthrough declaration.
 - Review walkthrough topics in ARCHITECTURE.md before submission.

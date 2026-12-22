@@ -22,7 +22,11 @@ class ApiException extends RuntimeException {
 class Errors {
     static Map<String,Object> body(String code,String message){return Map.of("error",Map.of("code",code,"message",message));}
     @ExceptionHandler(ApiException.class)
-    ResponseEntity<?> api(ApiException e){return ResponseEntity.status(e.status).contentType(MediaType.APPLICATION_JSON).body(body(e.code,e.getMessage()));}
+    ResponseEntity<?> api(ApiException e){
+        var response=ResponseEntity.status(e.status).contentType(MediaType.APPLICATION_JSON);
+        if(e instanceof RateLimiter.Exceeded exceeded)response.header("Retry-After",Long.toString(exceeded.retryAfter));
+        return response.body(body(e.code,e.getMessage()));
+    }
     @ExceptionHandler({MissingRequestHeaderException.class,HttpMessageNotReadableException.class,IllegalArgumentException.class})
     ResponseEntity<?> bad(Exception e){return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body(body("VALIDATION_ERROR","Missing or invalid request field"));}
     @ExceptionHandler(DataIntegrityViolationException.class)

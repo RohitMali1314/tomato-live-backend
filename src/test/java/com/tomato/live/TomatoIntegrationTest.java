@@ -15,7 +15,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-@SpringBootTest(properties={"spring.datasource.url=${TEST_JDBC_URL:jdbc:h2:mem:tomato;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1}","spring.datasource.username=${TEST_DB_USER:sa}","spring.datasource.password=${TEST_DB_PASSWORD:}","tomato.eval-enabled=true","tomato.webhook-secret=integration-only-secret","tomato.jwt-secret=integration-only-jwt-secret-123456789"})
+@SpringBootTest(properties={"spring.datasource.url=${TEST_JDBC_URL:jdbc:h2:mem:tomato;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1}","spring.datasource.username=${TEST_DB_USER:sa}","spring.datasource.password=${TEST_DB_PASSWORD:}","tomato.eval-enabled=true","tomato.webhook-secret=integration-only-secret","tomato.jwt-secret=integration-only-jwt-secret-123456789","tomato.rate-location-per-minute=1","tomato.rate-location-burst=3"})
 @AutoConfigureMockMvc
 class TomatoIntegrationTest {
     @Autowired MockMvc mvc;
@@ -76,6 +76,15 @@ class TomatoIntegrationTest {
         mvc.perform(post(url).header("Authorization",tok(owner))).andExpect(status().isOk()).andExpect(jsonPath("$.already_paid").value(true));
         assertThat(db.queryForObject("SELECT COUNT(*) FROM payment_events WHERE order_id=?",Integer.class,order)).isEqualTo(1);
         transition(actors.get("restaurants").get(0),order,"ACCEPTED",200);
+    }
+    @Test void locationRateLimitReturns429AndIsolatesRiders()throws Exception{
+        var a=seed(2,1,2);var rider=a.get("riders").get(0);var other=a.get("riders").get(1);
+        String path="/api/riders/"+id(rider)+"/location";
+        String body="{\"lat\":19.076,\"lng\":72.8777}";
+        for(int i=0;i<3;i++)mvc.perform(post(path).header("Authorization",tok(rider)).contentType("application/json").content(body)).andExpect(status().isOk());
+        mvc.perform(post(path).header("Authorization",tok(rider)).contentType("application/json").content(body))
+            .andExpect(status().isTooManyRequests()).andExpect(header().exists("Retry-After")).andExpect(jsonPath("$.error.code").value("RATE_LIMITED"));
+        mvc.perform(post("/api/riders/"+id(other)+"/location").header("Authorization",tok(other)).contentType("application/json").content(body)).andExpect(status().isOk());
     }
     @Test void healthAndTracking()throws Exception{
         mvc.perform(get("/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));

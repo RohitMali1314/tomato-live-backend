@@ -49,6 +49,9 @@ A city-scale location workload is high-write, so coordinates are stored separate
 ## Security and payments
 JWT signed with per-deployment secret, exp validated, actor role rechecked in DB with a bounded 30-second positive cache to reduce repeat query cost, resource ownership enforced. Eval hook explicitly env gated. Raw webhook bytes verified with constant-time HMAC comparison, 5-minute timestamp window, unique provider ID and locked order. No duplicate payment state change, no acceptance before paid. First valid event wins; amount mismatch rejects. Price/catalog and real refund reconciliation are out of scope.
 
+## API rate limiting (bonus)
+Protected calls are budgeted by validated actor ID; rider location writes have a separate token bucket. Evaluation actor creation, admin bootstrap and webhook handlers use separate shared instance budgets. Token refill uses a monotonic clock and atomic map updates per key. The limiter is bounded in memory and returns 429 with Retry-After when exhausted. It is local to an app instance, not a distributed gateway; see RATE_LIMITING.md for limits and production tradeoffs. Dispatch processing does not pass through HTTP rate limiting.
+
 ## Realtime and AI
 SSE sessions send immediate and changed snapshots; polling is once/sec per distinct subscribed order, so no sticky event loss after reconnect. Approx ETA uses Haversine, 22 km/h average speed, detour factor 1.25 and 90s pickup handling. Omits ETA for offline/unassigned customers; no invented traffic estimates. Support uses a tool interface for authorized order facts then deterministic delay classifier. Optional model can select tool; never allowed to supply final factual content or change ownership scope. At scale, replace polling with broker fan-out and dedicated gateway.
 
@@ -56,7 +59,7 @@ SSE sessions send immediate and changed snapshots; polling is once/sec per disti
 - The optional static browser demo is served by Spring Boot; it is a test harness rather than a production customer application. Swagger remains available. The demo calls the same API and reads authenticated SSE, while generating synthetic location pings. The eval-only mock-payment endpoint signs an event server-side and delegates to the existing verifier; real webhook contract and secrets remain unchanged. External map assets have an approximate coordinate fallback. Tokens are kept only in browser memory.
 - Single app instance recommended; SSE snapshots work across instances against DB but scheduler/queue throughput and failover need more load testing.
 - PostgreSQL schema SQL is initial schema, not versioned migrations.
-- No full production signup/password recovery, catalog pricing/refunds, routing engine, route-optimized batches, surge, rate limiting, metrics dashboards or reassignment of already assigned offline deliveries.
+- No full production signup/password recovery, catalog pricing/refunds, routing engine, route-optimized batches, surge, distributed abuse protection, metrics dashboards or reassignment of already assigned offline deliveries.
 - H2 integration tests are useful but not equivalent to PostgreSQL transaction isolation; run real deployment simulator and inspect logs before claiming scale.
 - No invented test results or uptime claims. See BUILD_STATUS.md if present.
 
